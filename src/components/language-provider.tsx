@@ -16,9 +16,9 @@ const messages = {
     "nav.brands": "Marcas",
     "nav.partnerships": "Parcerias",
     "nav.seeTests": "Ver testes",
-    "hero.eyebrow": "PRODUTOS EM AÇÃO",
-    "hero.description": "Produtos reais, testados na prática e aprovados antes de recomendar.",
-    "hero.detail": "Eu testo, uso e mostro cada produto de verdade antes de indicar para você.",
+    "hero.eyebrow": "TECNOLOGIA, GAMES E ACHADINHOS",
+    "hero.description": "Tecnologia, games e achadinhos em um só lugar.",
+    "hero.detail": "Produtos reais, testados na prática e selecionados para você. Eu testo, uso e mostro cada produto de verdade antes de recomendar.",
     "hero.cta": "Ver produtos testados",
     "hero.whatsapp": "Falar no WhatsApp",
     "hero.brands": "Conheça as marcas em destaque",
@@ -161,7 +161,10 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const savedLocale = window.localStorage.getItem(storageKey) as Locale | null;
-    if (savedLocale && savedLocale in messages) setLocale(savedLocale);
+    if (savedLocale && savedLocale in messages) {
+      const animationFrame = window.requestAnimationFrame(() => setLocale(savedLocale));
+      return () => window.cancelAnimationFrame(animationFrame);
+    }
   }, []);
 
   useEffect(() => {

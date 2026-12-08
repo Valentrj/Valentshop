@@ -24,7 +24,7 @@ export default function FavoriteButton({ productId, productName }: { productId: 
   }
 
   return (
-    <button type="button" onClick={toggleFavorite} aria-pressed={isFavorite} aria-label={`${isFavorite ? "Remover" : "Salvar"} ${productName} nos favoritos`} className={`absolute right-3 top-3 z-10 grid size-9 place-items-center rounded-full shadow-sm backdrop-blur-sm transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c45037] ${isFavorite ? "bg-[#c45037] text-white" : "bg-white/85 text-[#1b211e] hover:text-[#c45037]"}`}>
+    <button type="button" onClick={toggleFavorite} aria-pressed={isFavorite} aria-label={`${isFavorite ? "Remover" : "Salvar"} ${productName} nos favoritos`} className={`absolute right-3 top-3 z-10 grid size-9 place-items-center rounded-full shadow-sm backdrop-blur-sm transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00d9ff] ${isFavorite ? "bg-[#00d9ff] text-[#04101c]" : "bg-white/85 text-[#07111f] hover:text-[#00d9ff]"}`}>
       <span aria-hidden="true">{isFavorite ? "♥" : "♡"}</span>
     </button>
   );
