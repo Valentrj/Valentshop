@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import { Analytics } from "@vercel/analytics/next";
 import "./globals.css";
 import { LanguageProvider } from "@/components/language-provider";
+import { siteUrl } from "@/lib/site-url";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -15,7 +16,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000"),
+  metadataBase: new URL(siteUrl),
   title: "Valent Achados | Tecnologia, games e achadinhos",
   description: "Tecnologia, games e achadinhos em um só lugar. Produtos reais, testados na prática e selecionados para você.",
   keywords: ["Valent Achados", "produtos testados", "achados", "demonstrações", "TikTok Shop"],

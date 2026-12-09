@@ -1,7 +1,6 @@
 import type { MetadataRoute } from "next";
 import { products } from "@/data/products";
-
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
+import { siteUrl } from "@/lib/site-url";
 
 export default function sitemap(): MetadataRoute.Sitemap {
   const productPages = products.map((product) => ({
@@ -20,6 +19,16 @@ export default function sitemap(): MetadataRoute.Sitemap {
       url: `${siteUrl}/produtos`,
       changeFrequency: "weekly",
       priority: 0.9,
+    },
+    {
+      url: `${siteUrl}/termos`,
+      changeFrequency: "yearly",
+      priority: 0.3,
+    },
+    {
+      url: `${siteUrl}/privacidade`,
+      changeFrequency: "yearly",
+      priority: 0.3,
     },
     ...productPages,
   ];

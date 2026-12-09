@@ -16,6 +16,8 @@ export default function SiteFooter() {
         <p>© {new Date().getFullYear()} Valent Achados. <T id="footer.description" /></p>
         <div className="flex flex-wrap gap-4 font-semibold">
           <Link href="/como-testo" className="transition hover:text-[#00d9ff]">Como testo</Link>
+          <Link href="/termos" className="transition hover:text-[#00d9ff]">Termos de Serviço</Link>
+          <Link href="/privacidade" className="transition hover:text-[#00d9ff]">Privacidade</Link>
           {socialLinks.map((link) => <a key={link.label} href={link.href} target="_blank" rel="noreferrer" className="transition hover:text-[#00d9ff]">{link.label}</a>)}
         </div>
       </div>
