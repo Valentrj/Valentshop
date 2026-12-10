@@ -6,6 +6,7 @@ import {
   completeTikTokOAuthCallback,
   createTikTokOAuthState,
   hashTikTokOAuthState,
+  getTikTokOAuthConfigFromEnvironment,
   matchesTikTokOAuthState,
   parseTikTokOAuthConfig,
   TIKTOK_REQUIRED_SCOPES,
@@ -60,7 +61,7 @@ function validPayload(overrides = {}) {
 
 async function registerState(repository, state, now = clock) {
   await repository.withLock((transaction) => transaction.registerOAuthState(
-    hashTikTokOAuthState(state), now + 5 * 60_000,
+    hashTikTokOAuthState(state), now + 5 * 60_000, "production",
   ));
 }
 
@@ -96,6 +97,49 @@ test("validates OAuth configuration and builds the official authorization URL", 
   assert.equal(url.searchParams.get("scope"), TIKTOK_REQUIRED_SCOPES.join(","));
   assert.equal(url.searchParams.get("state"), "state-value");
   assert.equal(url.searchParams.has("client_secret"), false);
+});
+
+test("missing Sandbox variables fail closed without falling back to Production", () => {
+  const variables = {
+    TIKTOK_CLIENT_KEY: "production-client-key",
+    TIKTOK_CLIENT_SECRET: "production-test-secret",
+    TIKTOK_REDIRECT_URI: config.redirectUri,
+    TIKTOK_TOKEN_ENCRYPTION_KEY: randomBytes(32).toString("base64url"),
+    TIKTOK_SANDBOX_CLIENT_KEY: "sandbox-client-key",
+    TIKTOK_SANDBOX_CLIENT_SECRET: "sandbox-test-secret",
+    TIKTOK_SANDBOX_REDIRECT_URI: config.redirectUri,
+    TIKTOK_SANDBOX_TOKEN_ENCRYPTION_KEY: randomBytes(32).toString("base64url"),
+  };
+  for (const name of [
+    "TIKTOK_SANDBOX_CLIENT_KEY",
+    "TIKTOK_SANDBOX_CLIENT_SECRET",
+    "TIKTOK_SANDBOX_REDIRECT_URI",
+    "TIKTOK_SANDBOX_TOKEN_ENCRYPTION_KEY",
+  ]) {
+    const incomplete = { ...variables };
+    delete incomplete[name];
+    assert.equal(
+      getTikTokOAuthConfigFromEnvironment(incomplete, "https://valentshop.netlify.app", "sandbox"),
+      null,
+      `${name} must be required for Sandbox`,
+    );
+  }
+  assert.equal(getTikTokOAuthConfigFromEnvironment({
+    ...variables,
+    TIKTOK_SANDBOX_TOKEN_ENCRYPTION_KEY: "malformed",
+  }, "https://valentshop.netlify.app", "sandbox"), null);
+  assert.equal(
+    getTikTokOAuthConfigFromEnvironment({
+      TIKTOK_CLIENT_KEY: variables.TIKTOK_CLIENT_KEY,
+      TIKTOK_CLIENT_SECRET: variables.TIKTOK_CLIENT_SECRET,
+      TIKTOK_REDIRECT_URI: variables.TIKTOK_REDIRECT_URI,
+    }, "https://valentshop.netlify.app", "sandbox"),
+    null,
+  );
+  assert.equal(
+    getTikTokOAuthConfigFromEnvironment(variables, "https://valentshop.netlify.app", "production")?.clientKey,
+    "production-client-key",
+  );
 });
 
 test("rejects invalid, expired, and replayed state before contacting TikTok", async () => {
@@ -136,7 +180,7 @@ test("provider denial consumes state and never exchanges a code", async () => {
   });
   assert.equal(result, false);
   assert.equal(fetchCalls, 0);
-  assert.equal(await repository.withLock((transaction) => transaction.consumeOAuthState(hashTikTokOAuthState(state))), false);
+  assert.equal(await repository.withLock((transaction) => transaction.consumeOAuthState(hashTikTokOAuthState(state))), null);
 });
 
 test("concurrent callbacks can consume a state only once", async () => {
@@ -231,4 +275,92 @@ test("valid callback exchanges server-side and stores only encrypted token data"
   assert.equal(raw.includes("new-access-token"), false);
   assert.equal(raw.includes("new-refresh-token"), false);
   assert.deepEqual((await repository.read())?.scopes, [...TIKTOK_REQUIRED_SCOPES]);
+});
+
+test("callback follows the server-registered environment and isolates both authorization stores", async () => {
+  const production = createRepository();
+  const sandbox = createRepository();
+  const productionBefore = {
+    accessToken: "production-access",
+    refreshToken: "production-refresh",
+    accessTokenExpiresAt: clock + 60_000,
+    refreshTokenExpiresAt: clock + 120_000,
+    openId: "production-open-id",
+    scopes: [...TIKTOK_REQUIRED_SCOPES],
+  };
+  await production.repository.withLock((transaction) => transaction.save(productionBefore));
+
+  const sandboxState = createTikTokOAuthState();
+  await production.repository.withLock((transaction) => transaction.registerOAuthState(
+    hashTikTokOAuthState(sandboxState), clock + 5 * 60_000, "sandbox",
+  ));
+  let exchangedClientKey;
+  const sandboxResult = await completeTikTokOAuthCallback({
+    params: callbackParams(sandboxState), cookieState: sandboxState,
+    stateRepository: production.repository,
+    getConfig: (environment) => {
+      assert.equal(environment, "sandbox");
+      return { ...config, clientKey: "sandbox-client-key", clientSecret: "sandbox-test-secret" };
+    },
+    getRepository: (environment) => {
+      assert.equal(environment, "sandbox");
+      return sandbox.repository;
+    },
+    now: () => clock,
+    fetchImplementation: async (_url, options) => {
+      exchangedClientKey = new URLSearchParams(options.body).get("client_key");
+      return Response.json(validPayload({ access_token: "sandbox-access", refresh_token: "sandbox-refresh" }));
+    },
+  });
+  assert.equal(sandboxResult, true);
+  assert.equal(exchangedClientKey, "sandbox-client-key");
+  assert.deepEqual(await production.repository.read(), productionBefore);
+  assert.equal((await sandbox.repository.read())?.accessToken, "sandbox-access");
+
+  const productionState = createTikTokOAuthState();
+  await production.repository.withLock((transaction) => transaction.registerOAuthState(
+    hashTikTokOAuthState(productionState), clock + 5 * 60_000, "production",
+  ));
+  const productionResult = await completeTikTokOAuthCallback({
+    params: callbackParams(productionState), cookieState: productionState,
+    stateRepository: production.repository,
+    getConfig: (environment) => {
+      assert.equal(environment, "production");
+      return config;
+    },
+    getRepository: (environment) => environment === "production" ? production.repository : sandbox.repository,
+    now: () => clock,
+    fetchImplementation: async () => Response.json(validPayload({ access_token: "production-new-access" })),
+  });
+  assert.equal(productionResult, true);
+  assert.equal((await production.repository.read())?.accessToken, "production-new-access");
+  assert.equal((await sandbox.repository.read())?.accessToken, "sandbox-access");
+});
+
+test("a failed Sandbox flow leaves Production authorization intact", async () => {
+  const production = createRepository();
+  const sandbox = createRepository();
+  const previous = {
+    accessToken: "production-access",
+    refreshToken: "production-refresh",
+    accessTokenExpiresAt: clock + 60_000,
+    refreshTokenExpiresAt: clock + 120_000,
+    openId: "production-open-id",
+    scopes: [...TIKTOK_REQUIRED_SCOPES],
+  };
+  await production.repository.withLock((transaction) => transaction.save(previous));
+  const state = createTikTokOAuthState();
+  await production.repository.withLock((transaction) => transaction.registerOAuthState(
+    hashTikTokOAuthState(state), clock + 5 * 60_000, "sandbox",
+  ));
+  const result = await completeTikTokOAuthCallback({
+    params: callbackParams(state), cookieState: state,
+    stateRepository: production.repository,
+    getConfig: (environment) => environment === "sandbox" ? null : config,
+    getRepository: (environment) => environment === "sandbox" ? sandbox.repository : production.repository,
+    fetchImplementation: async () => { throw new Error("must not fetch without Sandbox configuration"); },
+  });
+  assert.equal(result, false);
+  assert.deepEqual(await production.repository.read(), previous);
+  assert.equal(await sandbox.repository.read(), null);
 });

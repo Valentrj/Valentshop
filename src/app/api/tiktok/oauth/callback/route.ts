@@ -12,8 +12,10 @@ import {
 
 export const dynamic = "force-dynamic";
 
-function redirectToAdmin(origin: string, status: "connected" | "error") {
-  const response = NextResponse.redirect(new URL(`/admin/tiktok?oauth=${status}`, origin), 303);
+function redirectToAdmin(origin: string, status: "connected" | "error", environment?: "production" | "sandbox") {
+  const target = new URL(`/admin/tiktok?oauth=${status}`, origin);
+  if (environment) target.searchParams.set("oauthEnvironment", environment);
+  const response = NextResponse.redirect(target, 303);
   response.headers.set("Cache-Control", "no-store, max-age=0");
   response.headers.set("Referrer-Policy", "no-referrer");
   response.cookies.set(TIKTOK_OAUTH_STATE_COOKIE, "", {
@@ -39,16 +41,17 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const config = getTikTokOAuthConfig(admin.allowedOrigin);
-    if (!config) return redirectToAdmin(admin.allowedOrigin, "error");
-    const repository = getTikTokAuthorizationRepository();
+    const stateRepository = getTikTokAuthorizationRepository("production");
+    let callbackEnvironment: "production" | "sandbox" | undefined;
     const connected = await completeTikTokOAuthCallback({
       params: request.nextUrl.searchParams,
       cookieState: request.cookies.get(TIKTOK_OAUTH_STATE_COOKIE)?.value,
-      config,
-      repository,
+      stateRepository,
+      getConfig: (environment) => getTikTokOAuthConfig(admin.allowedOrigin, environment),
+      getRepository: (environment) => getTikTokAuthorizationRepository(environment),
+      onEnvironment: (environment) => { callbackEnvironment = environment; },
     });
-    return redirectToAdmin(admin.allowedOrigin, connected ? "connected" : "error");
+    return redirectToAdmin(admin.allowedOrigin, connected ? "connected" : "error", callbackEnvironment);
   } catch {
     return redirectToAdmin(admin.allowedOrigin, "error");
   }

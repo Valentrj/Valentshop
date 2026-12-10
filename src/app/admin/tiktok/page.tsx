@@ -19,24 +19,30 @@ export const metadata = {
 export default async function TikTokAdminPage({
   searchParams,
 }: {
-  searchParams: Promise<{ oauth?: string | string[] }>;
+  searchParams: Promise<{ oauth?: string | string[]; oauthEnvironment?: string | string[] }>;
 }) {
   const config = getTikTokAdminConfig();
   const sessionToken = (await cookies()).get(ADMIN_SESSION_COOKIE)?.value;
   const authenticated = !!config && verifyAdminSessionToken(sessionToken, config.sessionKey);
   const query = await searchParams;
   const oauthStatus = typeof query.oauth === "string" ? query.oauth : "";
-  let connected = false;
-  let connectionAvailable = false;
-  let oauthAvailable = false;
+  const oauthEnvironment = query.oauthEnvironment === "sandbox" || query.oauthEnvironment === "production"
+    ? query.oauthEnvironment
+    : "";
+  const connection = {
+    production: { connected: false, available: false, oauthAvailable: false },
+    sandbox: { connected: false, available: false, oauthAvailable: false },
+  };
 
   if (authenticated && config) {
-    oauthAvailable = !!getTikTokOAuthConfig(config.allowedOrigin);
-    try {
-      connected = !!(await getTikTokAuthorizationRepository()).read();
-      connectionAvailable = true;
-    } catch {
-      connectionAvailable = false;
+    for (const environment of ["production", "sandbox"] as const) {
+      connection[environment].oauthAvailable = !!getTikTokOAuthConfig(config.allowedOrigin, environment);
+      try {
+        connection[environment].connected = !!(await getTikTokAuthorizationRepository(environment).read());
+        connection[environment].available = true;
+      } catch {
+        connection[environment].available = false;
+      }
     }
   }
 
@@ -55,23 +61,30 @@ export default async function TikTokAdminPage({
             <p className="mt-4 text-sm leading-relaxed text-white/70">
               Sessão administrativa ativa.
             </p>
-            <div className="mt-6 rounded-2xl border border-white/10 bg-black/20 p-5">
-              <h2 className="font-bold text-white">Conta TikTok</h2>
-              <p className="mt-2 text-sm text-white/70" role="status">
-                {!connectionAvailable ? "Não foi possível consultar o estado da conexão." : connected ? "Conectada." : "Não conectada."}
-              </p>
-              {oauthStatus === "connected" && <p className="mt-3 text-sm text-emerald-300" role="status">Autorização concluída com sucesso.</p>}
-              {oauthStatus === "error" && <p className="mt-3 text-sm text-rose-300" role="alert">Não foi possível concluir a autorização. Confira a configuração e tente novamente.</p>}
-              {oauthAvailable && (
-                <a
-                  href="/api/tiktok/oauth/start"
-                  className="mt-5 inline-flex rounded-xl bg-[#00d9ff] px-5 py-3 font-bold text-[#04101c] hover:bg-cyan-300"
-                >
-                  {connected ? "Reconectar com TikTok" : "Conectar com TikTok"}
-                </a>
-              )}
-              {!oauthAvailable && <p className="mt-3 text-sm text-white/50">A conexão ainda não está configurada neste ambiente.</p>}
-            </div>
+            {oauthStatus === "error" && !oauthEnvironment && <p className="mt-4 text-sm text-rose-300" role="alert">Não foi possível concluir a autorização. Confira a configuração e tente novamente.</p>}
+            {(["production", "sandbox"] as const).map((environment) => {
+              const sandbox = environment === "sandbox";
+              const status = connection[environment];
+              return (
+                <div key={environment} className="mt-6 rounded-2xl border border-white/10 bg-black/20 p-5">
+                  <h2 className="font-bold text-white">TikTok {sandbox ? "Sandbox" : "Production"}</h2>
+                  <p className="mt-2 text-sm text-white/70" role="status">
+                    {!status.available ? "Não foi possível consultar o estado da conexão." : status.connected ? "Conectada." : "Não conectada."}
+                  </p>
+                  {oauthEnvironment === environment && oauthStatus === "connected" && <p className="mt-3 text-sm text-emerald-300" role="status">Autorização concluída com sucesso.</p>}
+                  {oauthEnvironment === environment && oauthStatus === "error" && <p className="mt-3 text-sm text-rose-300" role="alert">Não foi possível concluir a autorização. Confira a configuração e tente novamente.</p>}
+                  {status.oauthAvailable && (
+                    <a
+                      href={sandbox ? "/api/tiktok/oauth/start?environment=sandbox" : "/api/tiktok/oauth/start"}
+                      className="mt-5 inline-flex rounded-xl bg-[#00d9ff] px-5 py-3 font-bold text-[#04101c] hover:bg-cyan-300"
+                    >
+                      {status.connected ? "Reconectar com TikTok" : "Conectar com TikTok"}
+                    </a>
+                  )}
+                  {!status.oauthAvailable && <p className="mt-3 text-sm text-white/50">A conexão não está configurada neste ambiente.</p>}
+                </div>
+              );
+            })}
             <TikTokAdminLogoutButton />
           </>
         ) : (

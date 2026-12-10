@@ -34,7 +34,12 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Forbidden." }, { status: 403, headers: { "Cache-Control": "no-store" } });
   }
 
-  const config = getTikTokOAuthConfig(admin.allowedOrigin);
+  const requestedEnvironments = request.nextUrl.searchParams.getAll("environment");
+  if (requestedEnvironments.length > 1 || (requestedEnvironments.length === 1 && requestedEnvironments[0] !== "sandbox")) {
+    return NextResponse.json({ error: "Invalid OAuth environment." }, { status: 400, headers: { "Cache-Control": "no-store" } });
+  }
+  const environment = requestedEnvironments[0] === "sandbox" ? "sandbox" : "production";
+  const config = getTikTokOAuthConfig(admin.allowedOrigin, environment);
   if (!config) return redirectToAdmin(admin.allowedOrigin, "error");
 
   try {
@@ -42,7 +47,7 @@ export async function GET(request: NextRequest) {
     const expiresAt = Date.now() + TIKTOK_OAUTH_STATE_TTL_SECONDS * 1_000;
     const repository = getTikTokAuthorizationRepository();
     await repository.withLock((transaction) =>
-      transaction.registerOAuthState(hashTikTokOAuthState(state), expiresAt),
+      transaction.registerOAuthState(hashTikTokOAuthState(state), expiresAt, environment),
     );
 
     const response = NextResponse.redirect(buildTikTokAuthorizationUrl(config, state), 303);

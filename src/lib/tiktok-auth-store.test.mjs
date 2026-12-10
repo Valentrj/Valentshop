@@ -250,13 +250,13 @@ test("OAuth states are stored as hashes, expire, and can be consumed only once",
   await repository.withLock((transaction) => transaction.registerOAuthState(stateHash, clock + 5_000));
   assert.equal(JSON.stringify(store.inspect()).includes("one-time-state"), false);
   assert.equal(JSON.stringify(store.inspect()).includes(stateHash), true);
-  assert.equal(await repository.withLock((transaction) => transaction.consumeOAuthState(stateHash)), true);
-  assert.equal(await repository.withLock((transaction) => transaction.consumeOAuthState(stateHash)), false);
+  assert.equal(await repository.withLock((transaction) => transaction.consumeOAuthState(stateHash)), "production");
+  assert.equal(await repository.withLock((transaction) => transaction.consumeOAuthState(stateHash)), null);
 
   const expiredHash = createHash("sha256").update("expired-state").digest("hex");
   await repository.withLock((transaction) => transaction.registerOAuthState(expiredHash, clock + 1_000));
   clock += 1_001;
-  assert.equal(await repository.withLock((transaction) => transaction.consumeOAuthState(expiredHash)), false);
+  assert.equal(await repository.withLock((transaction) => transaction.consumeOAuthState(expiredHash)), null);
   assert.equal(JSON.stringify(store.inspect()).includes(expiredHash), false);
 });
 

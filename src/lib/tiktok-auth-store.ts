@@ -4,6 +4,7 @@ import { getStore, type Store } from "@netlify/blobs";
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
 
 const STORE_NAME = "valent-tiktok-auth";
+const SANDBOX_STORE_NAME = "valent-tiktok-auth-sandbox";
 const BLOB_KEY = "authorization-v1";
 const LOCK_LEASE_MS = 15_000;
 const LOCK_WAIT_ATTEMPTS = 20;
@@ -79,7 +80,10 @@ type Lease = {
 type PendingOAuthState = {
   hash: string;
   expiresAt: number;
+  environment?: TikTokOAuthEnvironment;
 };
+
+export type TikTokOAuthEnvironment = "production" | "sandbox";
 
 type StoredEnvelope = {
   version: 1;
@@ -106,8 +110,8 @@ type RepositoryOptions = {
 export type AuthorizationTransaction = {
   read(): Promise<TikTokAuthorization | null>;
   save(authorization: TikTokAuthorization): Promise<void>;
-  registerOAuthState(hash: string, expiresAt: number): Promise<void>;
-  consumeOAuthState(hash: string): Promise<boolean>;
+  registerOAuthState(hash: string, expiresAt: number, environment?: TikTokOAuthEnvironment): Promise<void>;
+  consumeOAuthState(hash: string): Promise<TikTokOAuthEnvironment | null>;
 };
 
 function parseEncryptionKey(value: string | undefined): Buffer {
@@ -188,7 +192,8 @@ function validateEnvelope(value: unknown): StoredEnvelope {
   const states = envelope.pendingOAuthStates ?? [];
   const statesValid = Array.isArray(states) && states.length <= MAX_PENDING_OAUTH_STATES && states.every((state) =>
     !!state && typeof state === "object" && /^[a-f0-9]{64}$/.test(state.hash) &&
-    Number.isSafeInteger(state.expiresAt) && state.expiresAt > 0
+    Number.isSafeInteger(state.expiresAt) && state.expiresAt > 0 &&
+    (state.environment === undefined || state.environment === "production" || state.environment === "sandbox")
   );
 
   if (envelope.version !== 1 || !authValid || !lockValid || !statesValid) {
@@ -460,7 +465,7 @@ export function createTikTokAuthorizationRepository(options: RepositoryOptions) 
         };
         await writeLockedSnapshot(current, next);
       },
-      registerOAuthState: async (hash, expiresAt) => {
+      registerOAuthState: async (hash, expiresAt, environment = "production") => {
         if (!/^[a-f0-9]{64}$/.test(hash) || !Number.isSafeInteger(expiresAt) || expiresAt <= now()) {
           throw new TikTokAuthStoreError("INVALID_OAUTH_STATE");
         }
@@ -476,7 +481,7 @@ export function createTikTokAuthorizationRepository(options: RepositoryOptions) 
         }
         await writeLockedSnapshot(current, {
           ...current.value,
-          pendingOAuthStates: [...pending, { hash, expiresAt }],
+          pendingOAuthStates: [...pending, { hash, expiresAt, environment }],
         });
       },
       consumeOAuthState: async (hash) => {
@@ -484,7 +489,7 @@ export function createTikTokAuthorizationRepository(options: RepositoryOptions) 
         const current = await readLockedSnapshot();
         const timestamp = now();
         const pending = current.value.pendingOAuthStates ?? [];
-        const valid = pending.some((state) => state.hash === hash && state.expiresAt > timestamp);
+        const matched = pending.find((state) => state.hash === hash && state.expiresAt > timestamp);
         const remaining = pending.filter((state) => state.expiresAt > timestamp && state.hash !== hash);
         if (remaining.length !== pending.length) {
           await writeLockedSnapshot(current, {
@@ -492,7 +497,7 @@ export function createTikTokAuthorizationRepository(options: RepositoryOptions) 
             pendingOAuthStates: remaining,
           });
         }
-        return valid;
+        return matched ? (matched.environment ?? "production") : null;
       },
     };
 
@@ -534,12 +539,15 @@ export function createTikTokAuthorizationRepository(options: RepositoryOptions) 
 }
 
 /** Uses Netlify's site-wide store, which is shared across deploys. */
-export function getTikTokAuthorizationRepository() {
-  const encryptionKey = parseEncryptionKey(process.env.TIKTOK_TOKEN_ENCRYPTION_KEY);
+export function getTikTokAuthorizationRepository(environment: TikTokOAuthEnvironment = "production") {
+  const sandbox = environment === "sandbox";
+  const encryptionKey = parseEncryptionKey(sandbox
+    ? process.env.TIKTOK_SANDBOX_TOKEN_ENCRYPTION_KEY
+    : process.env.TIKTOK_TOKEN_ENCRYPTION_KEY);
   let store: Store;
   try {
     store = getStore({
-      name: STORE_NAME,
+      name: sandbox ? SANDBOX_STORE_NAME : STORE_NAME,
       consistency: "strong",
       fetch: createTikTokBlobsFetch(),
     });

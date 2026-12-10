@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import type { TikTokAuthorization, AuthorizationTransaction } from "@/lib/tiktok-auth-store";
+import type { TikTokAuthorization, AuthorizationTransaction, TikTokOAuthEnvironment } from "@/lib/tiktok-auth-store";
 
 export const TIKTOK_OAUTH_STATE_COOKIE = "__Host-valent-tiktok-oauth-state";
 export const TIKTOK_OAUTH_STATE_TTL_SECONDS = 5 * 60;
@@ -17,8 +17,14 @@ export type TikTokOAuthConfig = {
   redirectUri: string;
 };
 
+export type OAuthEnvironment = TikTokOAuthEnvironment;
+
 export type OAuthStateConsumer = {
-  withLock<T>(operation: (transaction: Pick<AuthorizationTransaction, "consumeOAuthState" | "save">) => Promise<T>): Promise<T>;
+  withLock<T>(operation: (transaction: Pick<AuthorizationTransaction, "consumeOAuthState">) => Promise<T>): Promise<T>;
+};
+
+type OAuthAuthorizationRepository = {
+  withLock<T>(operation: (transaction: AuthorizationTransaction) => Promise<T>): Promise<T>;
 };
 
 export function parseTikTokOAuthConfig(input: {
@@ -46,11 +52,25 @@ export function parseTikTokOAuthConfig(input: {
   }
 }
 
-export function getTikTokOAuthConfig(allowedOrigin: string): TikTokOAuthConfig | null {
+export function getTikTokOAuthConfig(allowedOrigin: string, environment: OAuthEnvironment = "production"): TikTokOAuthConfig | null {
+  return getTikTokOAuthConfigFromEnvironment(process.env, allowedOrigin, environment);
+}
+
+export function getTikTokOAuthConfigFromEnvironment(
+  variables: Record<string, string | undefined>,
+  allowedOrigin: string,
+  environment: OAuthEnvironment = "production",
+): TikTokOAuthConfig | null {
+  const sandbox = environment === "sandbox";
+  const sandboxEncryptionKey = variables.TIKTOK_SANDBOX_TOKEN_ENCRYPTION_KEY;
+  if (sandbox && (!sandboxEncryptionKey || !/^[A-Za-z0-9_-]{43}$/.test(sandboxEncryptionKey) ||
+    Buffer.from(sandboxEncryptionKey, "base64url").byteLength !== 32)) {
+    return null;
+  }
   return parseTikTokOAuthConfig({
-    clientKey: process.env.TIKTOK_CLIENT_KEY,
-    clientSecret: process.env.TIKTOK_CLIENT_SECRET,
-    redirectUri: process.env.TIKTOK_REDIRECT_URI,
+    clientKey: variables[sandbox ? "TIKTOK_SANDBOX_CLIENT_KEY" : "TIKTOK_CLIENT_KEY"],
+    clientSecret: variables[sandbox ? "TIKTOK_SANDBOX_CLIENT_SECRET" : "TIKTOK_CLIENT_SECRET"],
+    redirectUri: variables[sandbox ? "TIKTOK_SANDBOX_REDIRECT_URI" : "TIKTOK_REDIRECT_URI"],
     allowedOrigin,
   });
 }
@@ -166,8 +186,12 @@ function parseTokenResponse(value: unknown, now: number): TikTokAuthorization | 
 export async function completeTikTokOAuthCallback(options: {
   params: URLSearchParams;
   cookieState: string | undefined;
-  config: TikTokOAuthConfig;
-  repository: OAuthStateConsumer;
+  config?: TikTokOAuthConfig;
+  repository?: OAuthAuthorizationRepository;
+  stateRepository?: OAuthStateConsumer;
+  getConfig?: (environment: OAuthEnvironment) => TikTokOAuthConfig | null;
+  getRepository?: (environment: OAuthEnvironment) => OAuthAuthorizationRepository;
+  onEnvironment?: (environment: OAuthEnvironment) => void;
   fetchImplementation?: typeof fetch;
   now?: () => number;
 }): Promise<boolean> {
@@ -175,10 +199,13 @@ export async function completeTikTokOAuthCallback(options: {
   if (!matchesTikTokOAuthState(state, options.cookieState)) return false;
 
   try {
-    const stateWasConsumed = await options.repository.withLock((transaction) =>
+    const stateRepository = options.stateRepository ?? options.repository;
+    if (!stateRepository) return false;
+    const environment = await stateRepository.withLock((transaction) =>
       transaction.consumeOAuthState(hashTikTokOAuthState(state)),
     );
-    if (!stateWasConsumed) return false;
+    if (!environment) return false;
+    options.onEnvironment?.(environment);
 
     // A user denial and all other provider errors consume the state too.
     if (options.params.has("error") || options.params.has("error_description")) return false;
@@ -189,12 +216,16 @@ export async function completeTikTokOAuthCallback(options: {
       return false;
     }
 
+    const config = options.getConfig ? options.getConfig(environment) : options.config;
+    if (!config) return false;
+    const repository = options.getRepository ? options.getRepository(environment) : options.repository;
+    if (!repository) return false;
     const body = new URLSearchParams({
-      client_key: options.config.clientKey,
-      client_secret: options.config.clientSecret,
+      client_key: config.clientKey,
+      client_secret: config.clientSecret,
       code,
       grant_type: "authorization_code",
-      redirect_uri: options.config.redirectUri,
+      redirect_uri: config.redirectUri,
     });
     const fetchImplementation = options.fetchImplementation ?? globalThis.fetch;
     const response = await fetchImplementation(TIKTOK_TOKEN_ENDPOINT, {
@@ -223,7 +254,7 @@ export async function completeTikTokOAuthCallback(options: {
     const authorization = parseTokenResponse(tokenPayload, (options.now ?? Date.now)());
     if (!authorization) return false;
 
-    await options.repository.withLock((transaction) => transaction.save(authorization));
+    await repository.withLock((transaction) => transaction.save(authorization));
     return true;
   } catch {
     return false;
