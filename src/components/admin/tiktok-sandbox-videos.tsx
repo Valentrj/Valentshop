@@ -25,15 +25,12 @@ type VideoPage = {
 const MAX_PREVIEW_PAGES = 10;
 
 export function TikTokSandboxVideosPreview() {
-  const [videos, setVideos] = useState<TikTokVideoPreview[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [pageCount, setPageCount] = useState(0);
-  const [hasMore, setHasMore] = useState(false);
-  const [pageLimitReached, setPageLimitReached] = useState(false);
+  const [pages, setPages] = useState<Record<number, VideoPage>>({});
+  const [currentPage, setCurrentPage] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  async function loadPage(cursorToken?: string, replace = false) {
+  async function loadPage(pageNumber: number, cursorToken?: string) {
     setBusy(true);
     setError("");
     try {
@@ -61,12 +58,12 @@ export function TikTokSandboxVideosPreview() {
       if (!("videos" in result) || result.environment !== "sandbox" || !Array.isArray(result.videos)) {
         throw new Error("A resposta da prévia Sandbox é inválida.");
       }
+      if (result.page !== pageNumber || result.videos.length > 20) {
+        throw new Error("A resposta da prévia Sandbox é inválida.");
+      }
 
-      setVideos((current) => replace ? result.videos : [...current, ...result.videos]);
-      setNextCursor(result.nextCursor);
-      setPageCount(result.page);
-      setHasMore(result.hasMore);
-      setPageLimitReached(result.pageLimitReached);
+      setPages((current) => ({ ...current, [pageNumber]: result }));
+      setCurrentPage(pageNumber);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Não foi possível consultar vídeos do Sandbox.");
     } finally {
@@ -74,10 +71,28 @@ export function TikTokSandboxVideosPreview() {
     }
   }
 
-  const buttonLabel = pageLimitReached ? "Reiniciar prévia Sandbox"
-    : pageCount === 0 ? "Consultar vídeos Sandbox"
-      : hasMore ? "Carregar próxima página Sandbox"
-        : "Consultar novamente Sandbox";
+  function navigateToPage(pageNumber: number) {
+    if (pageNumber < 1 || pageNumber > MAX_PREVIEW_PAGES) return;
+    const cachedPage = pages[pageNumber];
+    if (cachedPage) {
+      setError("");
+      setCurrentPage(pageNumber);
+      return;
+    }
+
+    if (pageNumber === 1) {
+      void loadPage(1);
+      return;
+    }
+
+    const previousPage = pages[pageNumber - 1];
+    if (previousPage?.hasMore && previousPage.nextCursor) {
+      void loadPage(pageNumber, previousPage.nextCursor);
+    }
+  }
+
+  const currentResult = pages[currentPage];
+  const videos = currentResult?.videos ?? [];
 
   return (
     <section aria-labelledby="sandbox-video-preview-title" className="mt-6 rounded-2xl border border-cyan-300/30 bg-cyan-950/20 p-5">
@@ -90,20 +105,41 @@ export function TikTokSandboxVideosPreview() {
       </p>
 
       {error && <p role="alert" className="mt-4 text-sm text-rose-300">{error}</p>}
-      <button
-        type="button"
-        onClick={() => {
-          if (pageCount > 0 && hasMore && nextCursor) void loadPage(nextCursor);
-          else void loadPage(undefined, true);
-        }}
-        disabled={busy || (hasMore && pageCount >= MAX_PREVIEW_PAGES)}
-        className="mt-4 rounded-xl bg-cyan-300 px-4 py-2.5 font-bold text-[#04101c] disabled:cursor-not-allowed disabled:opacity-50"
-      >
-        {busy ? "Consultando TikTok Sandbox…" : buttonLabel}
-      </button>
+      {currentPage === 0 ? (
+        <button
+          type="button"
+          onClick={() => navigateToPage(1)}
+          disabled={busy}
+          className="mt-4 rounded-xl bg-cyan-300 px-4 py-2.5 font-bold text-[#04101c] disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {busy ? "Consultando TikTok Sandbox…" : "Consultar vídeos Sandbox"}
+        </button>
+      ) : (
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() => navigateToPage(currentPage - 1)}
+            disabled={busy || currentPage <= 1}
+            className="rounded-xl border border-cyan-200/40 px-4 py-2.5 font-bold text-cyan-100 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Anterior
+          </button>
+          <p className="text-sm text-white/70" aria-live="polite">
+            {busy ? "Consultando… · " : ""}Página {currentPage} de até {MAX_PREVIEW_PAGES}
+          </p>
+          <button
+            type="button"
+            onClick={() => navigateToPage(currentPage + 1)}
+            disabled={busy || !currentResult?.hasMore || currentPage >= MAX_PREVIEW_PAGES}
+            className="rounded-xl bg-cyan-300 px-4 py-2.5 font-bold text-[#04101c] disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Próxima página
+          </button>
+        </div>
+      )}
 
-      {pageCount > 0 && <p className="mt-3 text-xs text-white/50">Página {pageCount} de até {MAX_PREVIEW_PAGES} • até 20 vídeos por página</p>}
-      {videos.length === 0 && pageCount > 0 && <p className="mt-4 text-sm text-white/70">Nenhum vídeo público foi retornado.</p>}
+      {currentPage > 0 && <p className="mt-2 text-xs text-white/50">Até 20 vídeos por página</p>}
+      {videos.length === 0 && currentPage > 0 && <p className="mt-4 text-sm text-white/70">Nenhum vídeo público foi retornado.</p>}
       {videos.length > 0 && (
         <ul className="mt-5 space-y-3">
           {videos.map((video) => (
@@ -129,8 +165,8 @@ export function TikTokSandboxVideosPreview() {
           ))}
         </ul>
       )}
-      {pageLimitReached && <p className="mt-4 text-sm text-amber-200">Limite da prévia atingido: 10 páginas (200 vídeos no máximo).</p>}
-      {pageCount > 0 && !hasMore && !pageLimitReached && videos.length > 0 && (
+      {currentResult?.pageLimitReached && <p className="mt-4 text-sm text-amber-200">Limite da prévia atingido: 10 páginas (200 vídeos no máximo).</p>}
+      {currentPage > 0 && !currentResult?.hasMore && !currentResult?.pageLimitReached && videos.length > 0 && (
         <p className="mt-4 text-sm text-white/55">Não há mais páginas de vídeos públicos.</p>
       )}
     </section>
