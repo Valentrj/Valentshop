@@ -40,9 +40,9 @@ const config = {
 };
 const clock = 1_900_000_000_000;
 
-function createRepository(now = () => clock) {
+function createRepository(now = () => clock, key = encryptionKey) {
   const store = new MemoryBlobStore();
-  const repository = createTikTokAuthorizationRepository({ store, encryptionKey, now });
+  const repository = createTikTokAuthorizationRepository({ store, encryptionKey: key, now });
   return { repository, store };
 }
 
@@ -140,6 +140,10 @@ test("missing Sandbox variables fail closed without falling back to Production",
     getTikTokOAuthConfigFromEnvironment(variables, "https://valentshop.netlify.app", "production")?.clientKey,
     "production-client-key",
   );
+  assert.equal(getTikTokOAuthConfigFromEnvironment({
+    ...variables,
+    TIKTOK_SANDBOX_TOKEN_ENCRYPTION_KEY: randomBytes(32).toString("hex"),
+  }, "https://valentshop.netlify.app", "sandbox")?.clientKey, "sandbox-client-key");
 });
 
 test("rejects invalid, expired, and replayed state before contacting TikTok", async () => {
@@ -278,8 +282,8 @@ test("valid callback exchanges server-side and stores only encrypted token data"
 });
 
 test("callback follows the server-registered environment and isolates both authorization stores", async () => {
-  const production = createRepository();
-  const sandbox = createRepository();
+  const production = createRepository(() => clock, randomBytes(32).toString("hex"));
+  const sandbox = createRepository(() => clock, randomBytes(32).toString("base64url"));
   const productionBefore = {
     accessToken: "production-access",
     refreshToken: "production-refresh",

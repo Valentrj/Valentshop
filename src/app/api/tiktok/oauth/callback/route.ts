@@ -4,6 +4,7 @@ import {
   hasAdminSessionCookie,
 } from "@/lib/tiktok-admin-auth";
 import { getTikTokAuthorizationRepository } from "@/lib/tiktok-auth-store";
+import { logTikTokOAuthFailure } from "@/lib/tiktok-oauth-diagnostics";
 import {
   completeTikTokOAuthCallback,
   getTikTokOAuthConfig,
@@ -40,6 +41,7 @@ export async function GET(request: NextRequest) {
     return response;
   }
 
+  const stage = "state_repository_initialization";
   try {
     const stateRepository = getTikTokAuthorizationRepository("production");
     let callbackEnvironment: "production" | "sandbox" | undefined;
@@ -50,9 +52,11 @@ export async function GET(request: NextRequest) {
       getConfig: (environment) => getTikTokOAuthConfig(admin.allowedOrigin, environment),
       getRepository: (environment) => getTikTokAuthorizationRepository(environment),
       onEnvironment: (environment) => { callbackEnvironment = environment; },
+      onError: logTikTokOAuthFailure,
     });
     return redirectToAdmin(admin.allowedOrigin, connected ? "connected" : "error", callbackEnvironment);
-  } catch {
+  } catch (error) {
+    logTikTokOAuthFailure(stage, error);
     return redirectToAdmin(admin.allowedOrigin, "error");
   }
 }

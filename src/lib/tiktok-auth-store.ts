@@ -116,13 +116,27 @@ export type AuthorizationTransaction = {
 
 function parseEncryptionKey(value: string | undefined): Buffer {
   if (!value) throw new TikTokAuthStoreError("MISSING_ENCRYPTION_KEY");
-  if (!/^[A-Za-z0-9_-]{43}$/.test(value)) {
+  let key: Buffer;
+  if (/^[a-fA-F0-9]{64}$/.test(value)) {
+    key = Buffer.from(value, "hex");
+  } else if (/^[A-Za-z0-9_-]{43}$/.test(value)) {
+    key = Buffer.from(value, "base64url");
+  } else {
     throw new TikTokAuthStoreError("INVALID_ENCRYPTION_KEY");
   }
-
-  const key = Buffer.from(value, "base64url");
-  if (key.byteLength !== 32) throw new TikTokAuthStoreError("INVALID_ENCRYPTION_KEY");
+  if (key.byteLength !== 32 || (!/^[a-fA-F0-9]{64}$/.test(value) && key.toString("base64url") !== value)) {
+    throw new TikTokAuthStoreError("INVALID_ENCRYPTION_KEY");
+  }
   return key;
+}
+
+export function isValidTikTokEncryptionKey(value: string | undefined): boolean {
+  try {
+    parseEncryptionKey(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function validateAuthorization(value: TikTokAuthorization): void {

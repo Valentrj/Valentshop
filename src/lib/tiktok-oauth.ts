@@ -1,5 +1,6 @@
 import "server-only";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { isValidTikTokEncryptionKey } from "./tiktok-auth-store.ts";
 import type { TikTokAuthorization, AuthorizationTransaction, TikTokOAuthEnvironment } from "@/lib/tiktok-auth-store";
 
 export const TIKTOK_OAUTH_STATE_COOKIE = "__Host-valent-tiktok-oauth-state";
@@ -63,8 +64,7 @@ export function getTikTokOAuthConfigFromEnvironment(
 ): TikTokOAuthConfig | null {
   const sandbox = environment === "sandbox";
   const sandboxEncryptionKey = variables.TIKTOK_SANDBOX_TOKEN_ENCRYPTION_KEY;
-  if (sandbox && (!sandboxEncryptionKey || !/^[A-Za-z0-9_-]{43}$/.test(sandboxEncryptionKey) ||
-    Buffer.from(sandboxEncryptionKey, "base64url").byteLength !== 32)) {
+  if (sandbox && !isValidTikTokEncryptionKey(sandboxEncryptionKey)) {
     return null;
   }
   return parseTikTokOAuthConfig({
@@ -192,12 +192,14 @@ export async function completeTikTokOAuthCallback(options: {
   getConfig?: (environment: OAuthEnvironment) => TikTokOAuthConfig | null;
   getRepository?: (environment: OAuthEnvironment) => OAuthAuthorizationRepository;
   onEnvironment?: (environment: OAuthEnvironment) => void;
+  onError?: (stage: string, error: unknown) => void;
   fetchImplementation?: typeof fetch;
   now?: () => number;
 }): Promise<boolean> {
   const state = oneParameter(options.params, "state");
   if (!matchesTikTokOAuthState(state, options.cookieState)) return false;
 
+  let stage = "state_consumption";
   try {
     const stateRepository = options.stateRepository ?? options.repository;
     if (!stateRepository) return false;
@@ -216,10 +218,13 @@ export async function completeTikTokOAuthCallback(options: {
       return false;
     }
 
+    stage = "environment_configuration";
     const config = options.getConfig ? options.getConfig(environment) : options.config;
     if (!config) return false;
+    stage = "token_repository_initialization";
     const repository = options.getRepository ? options.getRepository(environment) : options.repository;
     if (!repository) return false;
+    stage = "token_exchange";
     const body = new URLSearchParams({
       client_key: config.clientKey,
       client_secret: config.clientSecret,
@@ -244,6 +249,7 @@ export async function completeTikTokOAuthCallback(options: {
 
     const responseText = await readLimitedResponse(response, 64 * 1_024);
     if (responseText === null) return false;
+    stage = "token_response_validation";
     let tokenPayload: unknown;
     try {
       tokenPayload = JSON.parse(responseText);
@@ -254,9 +260,11 @@ export async function completeTikTokOAuthCallback(options: {
     const authorization = parseTokenResponse(tokenPayload, (options.now ?? Date.now)());
     if (!authorization) return false;
 
+    stage = "authorization_save";
     await repository.withLock((transaction) => transaction.save(authorization));
     return true;
-  } catch {
+  } catch (error) {
+    options.onError?.(stage, error);
     return false;
   }
 }

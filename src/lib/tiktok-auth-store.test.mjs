@@ -152,6 +152,23 @@ test("fails closed when encryption is not configured or malformed", () => {
     () => createTikTokAuthorizationRepository({ store, encryptionKey: "not-a-key" }),
     (error) => error instanceof TikTokAuthStoreError && error.code === "INVALID_ENCRYPTION_KEY",
   );
+  for (const encryptionKey of ["a".repeat(63), "g".repeat(64), "a".repeat(44), "a".repeat(42)]) {
+    assert.throws(
+      () => createTikTokAuthorizationRepository({ store, encryptionKey }),
+      (error) => error instanceof TikTokAuthStoreError && error.code === "INVALID_ENCRYPTION_KEY",
+      `rejects invalid encryption key format/length: ${encryptionKey.length}`,
+    );
+  }
+});
+
+test("accepts 32-byte hexadecimal and base64url encryption keys", async () => {
+  for (const encryptionKey of [randomBytes(32).toString("hex"), randomBytes(32).toString("base64url")]) {
+    const store = new MemoryBlobStore();
+    const repository = createTikTokAuthorizationRepository({ store, encryptionKey });
+    const secret = authorization(`token-${encryptionKey.length}`);
+    await repository.withLock((transaction) => transaction.save(secret));
+    assert.deepEqual(await repository.read(), secret);
+  }
 });
 
 test("stores tokens encrypted and can read them back with an injected local store", async () => {

@@ -5,6 +5,7 @@ import {
   isSameOriginRequest,
 } from "@/lib/tiktok-admin-auth";
 import { getTikTokAuthorizationRepository } from "@/lib/tiktok-auth-store";
+import { logTikTokOAuthFailure } from "@/lib/tiktok-oauth-diagnostics";
 import {
   buildTikTokAuthorizationUrl,
   createTikTokOAuthState,
@@ -39,17 +40,23 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Invalid OAuth environment." }, { status: 400, headers: { "Cache-Control": "no-store" } });
   }
   const environment = requestedEnvironments[0] === "sandbox" ? "sandbox" : "production";
-  const config = getTikTokOAuthConfig(admin.allowedOrigin, environment);
-  if (!config) return redirectToAdmin(admin.allowedOrigin, "error");
-
+  let stage = "configuration";
   try {
+    const config = getTikTokOAuthConfig(admin.allowedOrigin, environment);
+    if (!config) {
+      logTikTokOAuthFailure("configuration", undefined, "CONFIGURATION_INVALID");
+      return redirectToAdmin(admin.allowedOrigin, "error");
+    }
+    stage = "state_creation";
     const state = createTikTokOAuthState();
     const expiresAt = Date.now() + TIKTOK_OAUTH_STATE_TTL_SECONDS * 1_000;
+    stage = "state_registration";
     const repository = getTikTokAuthorizationRepository();
     await repository.withLock((transaction) =>
       transaction.registerOAuthState(hashTikTokOAuthState(state), expiresAt, environment),
     );
 
+    stage = "authorization_redirect";
     const response = NextResponse.redirect(buildTikTokAuthorizationUrl(config, state), 303);
     response.headers.set("Cache-Control", "no-store, max-age=0");
     response.headers.set("Referrer-Policy", "no-referrer");
@@ -61,7 +68,8 @@ export async function GET(request: NextRequest) {
       maxAge: TIKTOK_OAUTH_STATE_TTL_SECONDS,
     });
     return response;
-  } catch {
+  } catch (error) {
+    logTikTokOAuthFailure(stage, error);
     return redirectToAdmin(admin.allowedOrigin, "error", true);
   }
 }
