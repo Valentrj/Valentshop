@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
 import { TikTokAdminLoginForm, TikTokAdminLogoutButton } from "@/components/admin/tiktok-login-form";
+import { TikTokSandboxVideosPreview } from "@/components/admin/tiktok-sandbox-videos";
 import {
   ADMIN_SESSION_COOKIE,
   getTikTokAdminConfig,
@@ -82,6 +83,7 @@ export default async function TikTokAdminPage({
                     </a>
                   )}
                   {!status.oauthAvailable && <p className="mt-3 text-sm text-white/50">A conexão não está configurada neste ambiente.</p>}
+                  {sandbox && status.connected && <TikTokSandboxVideosPreview />}
                 </div>
               );
             })}
