@@ -3,9 +3,11 @@ import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import {
   ADMIN_SESSION_MAX_AGE_SECONDS,
+  ADMIN_SESSION_COOKIE,
   createAdminSessionToken,
   createCsrfToken,
   isSameOriginRequest,
+  hasAdminSessionCookie,
   verifyAdminPassword,
   verifyAdminSessionToken,
   verifyCsrfToken,
@@ -44,4 +46,19 @@ test("mutating requests require an exact allowed Origin", () => {
   });
   assert.equal(isSameOriginRequest(request, "https://valentshop.netlify.app"), true);
   assert.equal(isSameOriginRequest(otherOrigin, "https://valentshop.netlify.app"), false);
+});
+
+test("OAuth route session guard accepts only a valid admin session cookie", () => {
+  const token = createAdminSessionToken(key);
+  const authorized = new Request("https://valentshop.netlify.app/api/tiktok/oauth/start", {
+    headers: { cookie: `${ADMIN_SESSION_COOKIE}=${token}` },
+  });
+  const missing = new Request("https://valentshop.netlify.app/api/tiktok/oauth/start");
+  const invalid = new Request("https://valentshop.netlify.app/api/tiktok/oauth/start", {
+    headers: { cookie: `${ADMIN_SESSION_COOKIE}=not-a-session` },
+  });
+
+  assert.equal(hasAdminSessionCookie(authorized, key), true);
+  assert.equal(hasAdminSessionCookie(missing, key), false);
+  assert.equal(hasAdminSessionCookie(invalid, key), false);
 });
