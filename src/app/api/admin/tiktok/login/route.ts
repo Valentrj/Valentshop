@@ -11,7 +11,6 @@ import {
   verifyCsrfToken,
 } from "@/lib/tiktok-admin-auth";
 import {
-  AdminRateLimitError,
   getPersistentAdminRateLimiter,
 } from "@/lib/tiktok-admin-rate-limit";
 
@@ -50,31 +49,41 @@ export async function POST(request: NextRequest) {
 
   const netlifyAddress = request.headers.get("x-nf-client-connection-ip") ?? "";
   const clientAddress = isIP(netlifyAddress) ? netlifyAddress : "unknown";
-  const limiter = getPersistentAdminRateLimiter(config.sessionKey);
-  let attempt: { allowed: boolean; retryAfterSeconds: number };
+  let limiter: ReturnType<typeof getPersistentAdminRateLimiter> | undefined;
   try {
-    attempt = await limiter.check(clientAddress);
-  } catch (error) {
-    if (error instanceof AdminRateLimitError) {
-      return jsonError("Login is temporarily unavailable.", 503);
-    }
-    return jsonError("Login is temporarily unavailable.", 503);
-  }
-  if (!attempt.allowed) {
-    return jsonError("Too many login attempts. Try again later.", 429, attempt.retryAfterSeconds);
-  }
-
-  const password = (body as { password?: unknown }).password;
-  if (!verifyAdminPassword(password, config.password)) {
-    try {
-      attempt = await limiter.recordFailure(clientAddress);
-    } catch {
-      return jsonError("Login is temporarily unavailable.", 503);
-    }
+    limiter = getPersistentAdminRateLimiter(config.sessionKey);
+    const attempt = await limiter.check(clientAddress);
     if (!attempt.allowed) {
       return jsonError("Too many login attempts. Try again later.", 429, attempt.retryAfterSeconds);
     }
-    const response = jsonError("Invalid credentials.", 401);
+
+    const password = (body as { password?: unknown }).password;
+    if (!verifyAdminPassword(password, config.password)) {
+      const failedAttempt = await limiter.recordFailure(clientAddress);
+      if (!failedAttempt.allowed) {
+        return jsonError("Too many login attempts. Try again later.", 429, failedAttempt.retryAfterSeconds);
+      }
+      const response = jsonError("Invalid credentials.", 401);
+      response.cookies.set(ADMIN_CSRF_COOKIE, "", {
+        httpOnly: true,
+        secure: true,
+        sameSite: "strict",
+        path: "/",
+        maxAge: 0,
+      });
+      return response;
+    }
+
+    const response = NextResponse.json({ ok: true }, {
+      headers: { "Cache-Control": "no-store, max-age=0" },
+    });
+    response.cookies.set(ADMIN_SESSION_COOKIE, createAdminSessionToken(config.sessionKey), {
+      httpOnly: true,
+      secure: true,
+      sameSite: "lax",
+      path: "/",
+      maxAge: ADMIN_SESSION_MAX_AGE_SECONDS,
+    });
     response.cookies.set(ADMIN_CSRF_COOKIE, "", {
       httpOnly: true,
       secure: true,
@@ -83,24 +92,9 @@ export async function POST(request: NextRequest) {
       maxAge: 0,
     });
     return response;
+  } catch {
+    return jsonError("Login is temporarily unavailable.", 503);
+  } finally {
+    limiter?.close();
   }
-
-  const response = NextResponse.json({ ok: true }, {
-    headers: { "Cache-Control": "no-store, max-age=0" },
-  });
-  response.cookies.set(ADMIN_SESSION_COOKIE, createAdminSessionToken(config.sessionKey), {
-    httpOnly: true,
-    secure: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: ADMIN_SESSION_MAX_AGE_SECONDS,
-  });
-  response.cookies.set(ADMIN_CSRF_COOKIE, "", {
-    httpOnly: true,
-    secure: true,
-    sameSite: "strict",
-    path: "/",
-    maxAge: 0,
-  });
-  return response;
 }
