@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import {
   normalizeTikTokShowcaseCollection,
   normalizeTikTokVideoMetadata,
+  TikTokShowcaseDataError,
   type TikTokShowcaseCollection,
   type TikTokShowcaseVideoMetadata,
 } from "./tiktok-showcase.ts";
@@ -82,6 +83,9 @@ export async function publishTikTokShowcaseSelection(options: {
     return { count: selectedIds.length, publicCollection };
   } catch (error) {
     if (error instanceof TikTokShowcasePublicationError) throw error;
+    if (error instanceof TikTokShowcaseDataError && error.code === "INVALID_VIDEO_METADATA") {
+      throw new TikTokShowcasePublicationError("VERIFIED_SET_INVALID");
+    }
     if (error instanceof Error && error.message.startsWith("TikTok verification set")) {
       throw new TikTokShowcasePublicationError("VERIFIED_SET_INVALID");
     }
@@ -153,7 +157,7 @@ export function toPublicTikTokShowcaseVideos(input: TikTokShowcaseCollection) {
         ...(video.description ? { description: video.description } : {}),
         ...(video.createTime ? { createTime: video.createTime } : {}),
         ...(video.coverImageUrl ? { coverImageUrl: video.coverImageUrl } : {}),
-        shareUrl: video.shareUrl,
+        ...(video.shareUrl ? { shareUrl: video.shareUrl } : {}),
         ...(video.embedLink ? { embedLink: video.embedLink } : {}),
         ...(video.duration !== undefined ? { duration: video.duration } : {}),
       };

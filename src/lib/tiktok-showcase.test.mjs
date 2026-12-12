@@ -60,6 +60,22 @@ test("preserves API video descriptions up to the Sandbox preview limit", () => {
     error instanceof TikTokShowcaseDataError && error.code === "INVALID_VIDEO_METADATA");
 });
 
+test("accepts a Sandbox draft without optional share_url but still requires it for public data", () => {
+  const apiVideo = video({ share_url: undefined });
+  const metadata = normalizeTikTokVideoMetadata(apiVideo);
+  assert.equal(metadata.id, apiVideo.id);
+  assert.equal("shareUrl" in metadata, false);
+
+  const draft = setTikTokShowcaseEditorial(
+    upsertTikTokShowcaseMetadata(createEmptyTikTokShowcaseCollection(), [metadata]),
+    metadata.id,
+    { sortOrder: 0 },
+  );
+  assert.deepEqual(normalizeTikTokShowcaseCollection(draft, "sandbox"), draft);
+  assert.throws(() => normalizeTikTokShowcaseCollection(draft, "public"), (error) =>
+    error instanceof TikTokShowcaseDataError && error.code === "INVALID_VIDEO_METADATA");
+});
+
 test("deduplicates repeated TikTok IDs and metadata refresh preserves editorial decisions", () => {
   let collection = upsertTikTokShowcaseMetadata(createEmptyTikTokShowcaseCollection(), [video()]);
   collection = setTikTokShowcaseEditorial(collection, "7350000000000000001", {

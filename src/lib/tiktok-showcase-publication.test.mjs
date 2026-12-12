@@ -104,6 +104,21 @@ test("publication commits the complete verified set once after successful valida
   assert.deepEqual(toPublicTikTokShowcaseVideos(published.state).map(({ id }) => id), [selected.id]);
 });
 
+test("publication rejects verified metadata without required share_url before any public write", async () => {
+  const selected = video("7350000000000000001");
+  const sandbox = memoryRepository(select(createEmptyTikTokShowcaseCollection(), selected, 0));
+  const published = memoryRepository();
+  await assert.rejects(publishTikTokShowcaseSelection({
+    sandboxRepository: sandbox,
+    publicRepository: published,
+    expectedFingerprint: getTikTokShowcaseSelectionFingerprint(sandbox.state),
+    queryVideos: async () => [{ id: selected.id, title: "Verified title" }],
+  }), (error) => error.code === "VERIFIED_SET_INVALID");
+
+  assert.equal(published.lockCalls, 1);
+  assert.equal(published.saveCalls, 0);
+});
+
 test("publishes only verified selected IDs, deduplicates and preserves Sandbox editorial order", () => {
   const first = video("7350000000000000001");
   const second = video("7350000000000000002");

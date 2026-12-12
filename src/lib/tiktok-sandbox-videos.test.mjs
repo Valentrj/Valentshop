@@ -3,6 +3,12 @@ import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import { createTikTokAuthorizationRepository } from "./tiktok-auth-store.ts";
 import {
+  createEmptyTikTokShowcaseCollection,
+  normalizeTikTokVideoMetadata,
+  setTikTokShowcaseEditorial,
+  upsertTikTokShowcaseMetadata,
+} from "./tiktok-showcase.ts";
+import {
   listTikTokSandboxVideos,
   TIKTOK_ACCESS_TOKEN_REFRESH_MARGIN_SECONDS,
   TIKTOK_VIDEO_LIST_ENDPOINT,
@@ -159,6 +165,36 @@ test("accepts the official tiktokcdn-us.com host but rejects subdomains and look
 
   assert.equal(page.videos[0].cover_image_url, hosts[0]);
   for (const video of page.videos.slice(1)) assert.equal(video.cover_image_url, undefined);
+});
+
+test("selects a representative TikTok API video when optional share_url and embed_link are omitted", async () => {
+  const { repository } = createRepository();
+  await saveAuthorization(repository);
+  const apiVideo = {
+    id: "7350000000000000001",
+    title: "Creator title",
+    video_description: "Creator description",
+    create_time: nowSeconds - 100,
+    cover_image_url: "https://p16-sign-sg.tiktokcdn.com/cover.jpg",
+    duration: 18,
+  };
+  const page = await listTikTokSandboxVideos({
+    repository, config, cursorSigningKey, now: () => now,
+    fetchImplementation: async () => videoListResponse({ videos: [apiVideo] }),
+  });
+
+  assert.deepEqual(page.videos, [apiVideo]);
+  assert.equal(page.videos[0].share_url, undefined);
+  assert.equal(page.videos[0].embed_link, undefined);
+
+  const metadata = normalizeTikTokVideoMetadata(page.videos[0]);
+  const selected = setTikTokShowcaseEditorial(
+    upsertTikTokShowcaseMetadata(createEmptyTikTokShowcaseCollection(), [metadata]),
+    metadata.id,
+    { sortOrder: 0 },
+  );
+  assert.equal(selected.editorialById[apiVideo.id].sortOrder, 0);
+  assert.equal(selected.metadataById[apiVideo.id].shareUrl, undefined);
 });
 
 test("requires an existing Sandbox authorization", async () => {

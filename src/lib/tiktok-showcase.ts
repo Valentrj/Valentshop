@@ -6,7 +6,7 @@ export type TikTokShowcaseVideoMetadata = {
   description?: string;
   createTime?: number;
   coverImageUrl?: string;
-  shareUrl: string;
+  shareUrl?: string;
   embedLink?: string;
   duration?: number;
 };
@@ -89,16 +89,20 @@ function isTikTokCdnHost(hostname: string): boolean {
   return hostname === "tiktokcdn.com" || hostname.endsWith(".tiktokcdn.com") || hostname === "tiktokcdn-us.com";
 }
 
-export function normalizeTikTokVideoMetadata(value: unknown): TikTokShowcaseVideoMetadata {
+export function normalizeTikTokVideoMetadata(
+  value: unknown,
+  options: { requireShareUrl?: boolean } = {},
+): TikTokShowcaseVideoMetadata {
   if (!isRecord(value) || typeof value.id !== "string" || !VIDEO_ID_PATTERN.test(value.id)) {
     throw new TikTokShowcaseDataError("INVALID_VIDEO_METADATA");
   }
 
   const shareUrl = normalizeSafeUrl(value.shareUrl ?? value.share_url, isTikTokHost);
   const embedLink = normalizeSafeUrl(value.embedLink ?? value.embed_link, isTikTokHost);
-  if (!shareUrl) throw new TikTokShowcaseDataError("INVALID_VIDEO_METADATA");
+  if (options.requireShareUrl && !shareUrl) throw new TikTokShowcaseDataError("INVALID_VIDEO_METADATA");
 
-  const metadata: TikTokShowcaseVideoMetadata = { id: value.id, shareUrl };
+  const metadata: TikTokShowcaseVideoMetadata = { id: value.id };
+  if (shareUrl) metadata.shareUrl = shareUrl;
   const title = normalizeText(value.title, 150);
   const description = normalizeText(value.description ?? value.video_description, 4_000);
   const coverImageUrl = normalizeSafeUrl(value.coverImageUrl ?? value.cover_image_url, isTikTokCdnHost);
@@ -149,7 +153,7 @@ export function normalizeTikTokShowcaseCollection(
 
   const metadataById: Record<string, TikTokShowcaseVideoMetadata> = {};
   for (const [key, rawMetadata] of Object.entries(value.metadataById)) {
-    const metadata = normalizeTikTokVideoMetadata(rawMetadata);
+    const metadata = normalizeTikTokVideoMetadata(rawMetadata, { requireShareUrl: environment === "public" });
     if (key !== metadata.id) throw new TikTokShowcaseDataError("INVALID_SHOWCASE_COLLECTION");
     metadataById[key] = metadata;
   }
