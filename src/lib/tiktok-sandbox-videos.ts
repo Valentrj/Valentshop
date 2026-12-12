@@ -6,6 +6,7 @@ import type { TikTokOAuthConfig } from "./tiktok-oauth.ts";
 import { TIKTOK_TOKEN_ENDPOINT } from "./tiktok-oauth.ts";
 
 export const TIKTOK_VIDEO_LIST_ENDPOINT = "https://open.tiktokapis.com/v2/video/list/";
+export const TIKTOK_VIDEO_QUERY_ENDPOINT = "https://open.tiktokapis.com/v2/video/query/";
 export const TIKTOK_VIDEO_LIST_FIELDS = [
   "id",
   "title",
@@ -18,6 +19,7 @@ export const TIKTOK_VIDEO_LIST_FIELDS = [
 ] as const;
 
 export const TIKTOK_VIDEO_PAGE_SIZE = 20;
+export const TIKTOK_VIDEO_QUERY_FIELDS = TIKTOK_VIDEO_LIST_FIELDS;
 export const TIKTOK_VIDEO_PREVIEW_MAX_PAGES = 10;
 export const TIKTOK_ACCESS_TOKEN_REFRESH_MARGIN_SECONDS = 5 * 60;
 
@@ -54,6 +56,7 @@ export type TikTokSandboxVideosErrorCode =
   | "REFRESH_TOKEN_EXPIRED"
   | "TOKEN_REFRESH_FAILED"
   | "VIDEO_LIST_FAILED"
+  | "VIDEO_QUERY_FAILED"
   | "INVALID_CURSOR"
   | "INVALID_TIKTOK_RESPONSE"
   | "AUTHORIZATION_STORE_FAILED";
@@ -64,6 +67,7 @@ const safeMessages: Record<TikTokSandboxVideosErrorCode, string> = {
   REFRESH_TOKEN_EXPIRED: "A autorização Sandbox expirou. Reconecte a conta.",
   TOKEN_REFRESH_FAILED: "Não foi possível renovar a autorização Sandbox.",
   VIDEO_LIST_FAILED: "Não foi possível consultar vídeos do TikTok Sandbox.",
+  VIDEO_QUERY_FAILED: "Não foi possível validar os vídeos no TikTok Sandbox.",
   INVALID_CURSOR: "A paginação expirou ou é inválida. Inicie uma nova consulta.",
   INVALID_TIKTOK_RESPONSE: "O TikTok retornou uma resposta inválida.",
   AUTHORIZATION_STORE_FAILED: "Não foi possível acessar a autorização Sandbox.",
@@ -394,4 +398,76 @@ export async function listTikTokSandboxVideos(options: {
     ? createCursorToken({ version: 1, cursor: data.cursor as number, page: page + 1, issuedAt: nowSeconds }, options.cursorSigningKey)
     : null;
   return { environment: "sandbox", videos, nextCursor, hasMore, page, pageLimitReached };
+}
+
+/** Revalidates persisted Sandbox selections through the official video/query API. */
+export async function queryTikTokSandboxVideosByIds(options: {
+  repository: AuthorizationRepository;
+  config: TikTokOAuthConfig;
+  videoIds: string[];
+  fetchImplementation?: typeof fetch;
+  now?: () => number;
+}): Promise<TikTokVideoPreview[]> {
+  if (options.videoIds.length > 200 || options.videoIds.some((id) => !/^[0-9]{1,64}$/.test(id)) ||
+    new Set(options.videoIds).size !== options.videoIds.length) {
+    throw new TikTokSandboxVideosError("INVALID_TIKTOK_RESPONSE");
+  }
+  if (options.videoIds.length === 0) return [];
+
+  const now = options.now ?? Date.now;
+  const fetchImplementation = options.fetchImplementation ?? globalThis.fetch;
+  const accessToken = await acquireSandboxAccessToken({
+    repository: options.repository,
+    config: options.config,
+    fetchImplementation,
+    now,
+  });
+  const verified: TikTokVideoPreview[] = [];
+  for (let offset = 0; offset < options.videoIds.length; offset += TIKTOK_VIDEO_PAGE_SIZE) {
+    const batch = options.videoIds.slice(offset, offset + TIKTOK_VIDEO_PAGE_SIZE);
+    const url = new URL(TIKTOK_VIDEO_QUERY_ENDPOINT);
+    url.searchParams.set("fields", TIKTOK_VIDEO_QUERY_FIELDS.join(","));
+    let response: Response;
+    try {
+      response = await fetchImplementation(url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          "Cache-Control": "no-store",
+        },
+        body: JSON.stringify({ filters: { video_ids: batch } }),
+        cache: "no-store",
+        redirect: "error",
+        signal: AbortSignal.timeout(VIDEO_LIST_TIMEOUT_MS),
+      });
+    } catch {
+      throw new TikTokSandboxVideosError("VIDEO_QUERY_FAILED");
+    }
+    if (!response.ok) throw new TikTokSandboxVideosError("VIDEO_QUERY_FAILED");
+    const payload = await readJsonResponse(response);
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      throw new TikTokSandboxVideosError("INVALID_TIKTOK_RESPONSE");
+    }
+    const root = payload as Record<string, unknown>;
+    if (root.error !== undefined && (!root.error || typeof root.error !== "object" ||
+      (root.error as Record<string, unknown>).code !== "ok")) {
+      throw new TikTokSandboxVideosError("VIDEO_QUERY_FAILED");
+    }
+    if (!root.data || typeof root.data !== "object" || Array.isArray(root.data) ||
+      !Array.isArray((root.data as Record<string, unknown>).videos)) {
+      throw new TikTokSandboxVideosError("INVALID_TIKTOK_RESPONSE");
+    }
+    const batchVideos = parseVideos((root.data as Record<string, unknown>).videos);
+    if (!batchVideos || batchVideos.length !== batch.length) {
+      throw new TikTokSandboxVideosError("INVALID_TIKTOK_RESPONSE");
+    }
+    const returnedIds = new Set(batchVideos.map((video) => video.id));
+    if (returnedIds.size !== batch.length || batch.some((id) => !returnedIds.has(id))) {
+      throw new TikTokSandboxVideosError("INVALID_TIKTOK_RESPONSE");
+    }
+    verified.push(...batchVideos);
+  }
+  return verified;
 }
